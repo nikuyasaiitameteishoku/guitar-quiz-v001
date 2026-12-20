@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ギター指板テスト（生音ブースト対応版）</title>
+<title>ギター指板テスト（倍音補正強化版）</title>
 <style>
   body { font-family: sans-serif; text-align: center; padding: 15px; background: #f4f4f9; color: #333; }
   .card { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); max-width: 480px; margin: 0 auto; }
@@ -16,16 +16,13 @@
   .status { font-size: 1.1rem; font-weight: bold; color: #333; min-height: 28px; }
   .detected { font-size: 0.9rem; color: #666; margin-top: 8px; }
   
-  /* 音量メーターとしきい値マーカー */
   .meter-wrap { position: relative; width: 100%; height: 18px; background: #e0e0e0; border-radius: 9px; margin-top: 12px; overflow: hidden; }
   .meter-bar { width: 0%; height: 100%; background: #34c759; transition: width 0.04s; }
   .threshold-line { position: absolute; top: 0; bottom: 0; width: 3px; background: #ff3b30; z-index: 2; }
   
-  /* スライダーボックス */
   .slider-box { margin-top: 12px; padding: 10px 12px; background: #f9f9fb; border-radius: 8px; font-size: 0.85rem; text-align: left; }
   .slider-box input[type="range"] { width: 100%; margin-top: 6px; }
 
-  /* 結果テーブル */
   #result-area { display: none; margin-top: 15px; }
   table { width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 0.85rem; }
   th, td { border: 1px solid #ddd; padding: 6px 4px; text-align: center; }
@@ -73,17 +70,15 @@
     </div>
     <div class="detected" id="detected-note">検知音: --</div>
 
-    <!-- マイク増幅ブースト -->
     <div class="slider-box">
       <div style="display:flex; justify-content:space-between; font-weight:bold;">
         <span>マイク入力ブースト（音の増幅）</span>
-        <span id="gain-val-text" style="color:#007aff;">5.0 倍</span>
+        <span id="gain-val-text" style="color:#007aff;">8.0 倍</span>
       </div>
-      <input type="range" id="gain-slider" min="1.0" max="15.0" step="0.5" value="5.0">
-      <div style="color:#777; font-size:0.75rem; margin-top:2px;">※エレキ生音でゲージが動かない場合は右へ（iPad推奨: 6〜10倍）</div>
+      <input type="range" id="gain-slider" min="1.0" max="15.0" step="0.5" value="8.0">
+      <div style="color:#777; font-size:0.75rem; margin-top:2px;">※エレキ生音でゲージが動かない場合は右へ</div>
     </div>
 
-    <!-- 反応しきい値 -->
     <div class="slider-box">
       <div style="display:flex; justify-content:space-between; font-weight:bold;">
         <span>反応ライン（赤線を超えると判定）</span>
@@ -143,7 +138,7 @@ let audioCtx, analyser, micStream, gainNode;
 let stableCount = 0;
 let lastDetectedMidi = -1;
 let rmsThreshold = 0.010;
-let micBoost = 5.0;
+let micBoost = 8.0;
 
 const setupArea = document.getElementById('setup-area');
 const questionArea = document.getElementById('question-area');
@@ -188,7 +183,6 @@ function midiToFullName(midi) {
   return noteNames[midi % 12] + (Math.floor(midi / 12) - 1);
 }
 
-// 音声読み上げ関数（iPhone Safari対応）
 function speakText(text, onFinished) {
   try {
     window.speechSynthesis.cancel();
@@ -197,7 +191,6 @@ function speakText(text, onFinished) {
     uttr.volume = 1.0;
     uttr.rate = 1.05;
 
-    // 日本語音声が明示的に取得できる場合はセット
     const voices = window.speechSynthesis.getVoices();
     const jaVoice = voices.find(v => v.lang.includes('ja'));
     if (jaVoice) uttr.voice = jaVoice;
@@ -214,7 +207,6 @@ function speakText(text, onFinished) {
   }
 }
 
-// 音声リストの事前読み込み
 if ('speechSynthesis' in window) {
   window.speechSynthesis.getVoices();
 }
@@ -227,12 +219,10 @@ document.getElementById('start-btn').addEventListener('click', async () => {
   historyList = [];
 
   try {
-    // 1. まず最初の問題を決定し、ユーザー操作の直後に直接発声させる（iPhoneの無音対策）
     const firstQ = generateQuestionData();
 
     if (!audioCtx) {
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      // iPadでの極端な入力低下を防ぐためautoGainControlはtrueに設定
       micStream = await navigator.mediaDevices.getUserMedia({
         audio: {
           echoCancellation: false,
@@ -242,12 +232,10 @@ document.getElementById('start-btn').addEventListener('click', async () => {
       });
       const source = audioCtx.createMediaStreamSource(micStream);
       
-      // ソフトウェア増幅器（GainNode）を挟んでエレキ生音を増幅
       gainNode = audioCtx.createGain();
       gainNode.gain.value = micBoost;
 
       analyser = audioCtx.createAnalyser();
-      // 6弦の低音（82Hz）を確実に捉えるためfftSizeを4096に拡大
       analyser.fftSize = 4096;
 
       source.connect(gainNode);
@@ -431,7 +419,7 @@ function detectPitchLoop() {
 
     if (midi === lastDetectedMidi) {
       stableCount++;
-      if (stableCount > 5) {
+      if (stableCount > 8) {
         isListening = false;
         stopTimers();
 
@@ -466,6 +454,7 @@ function detectPitchLoop() {
   }
 }
 
+// 基音（オクターブ下）優先探索付きの自己相関アルゴリズム
 function autoCorrelate(buf, sampleRate, rms) {
   if (rms < rmsThreshold) return -1;
 
@@ -492,11 +481,32 @@ function autoCorrelate(buf, sampleRate, rms) {
     if (c[i] > maxval) { maxval = c[i]; maxpos = i; }
   }
 
-  // 6弦などの低い生音でも通るよう明瞭度しきい値を0.45に設定
   if (c[0] === 0 || (maxval / c[0]) < 0.45) return -1;
 
-  const freq = sampleRate / maxpos;
-  if (freq < 65 || freq > 1400) return -1;
+  // 【倍音対策】検出されたピーク位置(maxpos)の2倍・3倍・4倍の周期（＝1オクターブ〜2オクターブ下）に
+  // 一定以上の相関ピークがある場合、倍音ではなく低い「基音」を優先して採用する
+  let bestPos = maxpos;
+  for (let mult of [4, 3, 2]) {
+    let subPos = maxpos * mult;
+    if (subPos < SIZE - 5) {
+      let localMax = -1;
+      let localPos = subPos;
+      for (let k = subPos - 4; k <= subPos + 4; k++) {
+        if (k >= 0 && k < SIZE && c[k] > localMax) {
+          localMax = c[k];
+          localPos = k;
+        }
+      }
+      // 元のピークの65%以上の強さで基音周期が存在すればそちらを採用
+      if (localMax > maxval * 0.65) {
+        bestPos = localPos;
+        break;
+      }
+    }
+  }
+
+  const freq = sampleRate / bestPos;
+  if (freq < 70 || freq > 1200) return -1;
 
   return freq;
 }
