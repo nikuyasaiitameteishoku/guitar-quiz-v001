@@ -13,8 +13,10 @@
   button:disabled { background: #ccc; }
   #question-area { display: none; margin-top: 20px; }
   .question-text { font-size: 2.2rem; font-weight: bold; color: #007aff; margin: 20px 0; }
-  .status { font-size: 1rem; color: #666; min-height: 24px; }
-  .detected { font-size: 0.9rem; color: #999; margin-top: 10px; }
+  .status { font-size: 1.1rem; font-weight: bold; color: #333; min-height: 28px; }
+  .detected { font-size: 0.9rem; color: #666; margin-top: 10px; }
+  .meter-bg { width: 100%; height: 10px; background: #e0e0e0; border-radius: 5px; margin-top: 12px; overflow: hidden; }
+  .meter-bar { width: 0%; height: 100%; background: #34c759; transition: width 0.05s; }
   #result-area { display: none; margin-top: 20px; }
 </style>
 </head>
@@ -27,7 +29,7 @@
   <div id="setup-area">
     <p>問題数: <input type="number" id="total-questions" value="5" min="1" max="50"> 問</p>
     <button id="start-btn">スタート（マイク許可）</button>
-    <p style="font-size: 0.8rem; color: #666; margin-top: 15px;">※開始時にマイクの使用を許可してください。<br>※0〜12フレットの範囲から出題されます。</p>
+    <p style="font-size: 0.8rem; color: #666; margin-top: 15px;">※マナーモード（消音）を解除してください。<br>※0〜12フレットの範囲から出題されます。</p>
   </div>
 
   <!-- 出題画面 -->
@@ -35,6 +37,7 @@
     <div id="progress">第 1 / 5 問</div>
     <div class="question-text" id="question-display">5弦 D#</div>
     <div class="status" id="status-text">出題中...</div>
+    <div class="meter-bg"><div class="meter-bar" id="volume-bar"></div></div>
     <div class="detected" id="detected-note">検知音: --</div>
   </div>
 
@@ -47,7 +50,6 @@
 </div>
 
 <script>
-// 1. ギターの弦と音の定義（開放弦のMIDIノート番号: 6弦E2=40, 5弦A2=45, 4弦D3=50, 3弦G3=55, 2弦B3=59, 1弦E4=64）
 const strings = [
   { name: "6弦", openMidi: 40 },
   { name: "5弦", openMidi: 45 },
@@ -64,30 +66,35 @@ let currentQuestion = 0;
 let score = 0;
 let targetMidi = 0;
 let isListening = false;
+let listenTimer = null;
 
-// 音声解析用変数
 let audioCtx, analyser, micStream;
 let stableCount = 0;
 let lastDetectedMidi = -1;
 
-// DOM要素
 const setupArea = document.getElementById('setup-area');
 const questionArea = document.getElementById('question-area');
 const resultArea = document.getElementById('result-area');
 const statusText = document.getElementById('status-text');
 const detectedText = document.getElementById('detected-note');
+const volumeBar = document.getElementById('volume-bar');
 
-// スタートボタン処理
 document.getElementById('start-btn').addEventListener('click', async () => {
   totalQuestions = parseInt(document.getElementById('total-questions').value) || 5;
   currentQuestion = 0;
   score = 0;
 
   try {
-    // マイクの初期化（iOS Safari対応）
+    // iOS Safari用：ユーザー操作直後に音声合成を一度初期化
+    window.speechSynthesis.cancel();
+    const dummyUttr = new SpeechSynthesisUtterance("");
+    window.speechSynthesis.speak(dummyUttr);
+
     if (!audioCtx) {
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false } });
+      micStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false }
+      });
       const source = audioCtx.createMediaStreamSource(micStream);
       analyser = audioCtx.createAnalyser();
       analyser.fftSize = 2048;
@@ -102,17 +109,22 @@ document.getElementById('start-btn').addEventListener('click', async () => {
     nextQuestion();
     detectPitchLoop();
   } catch (err) {
-    alert("マイクの起動に失敗しました。HTTPS環境でアクセスしているか、マイク権限を確認してください。\nエラー: " + err);
+    alert("マイクの起動に失敗しました。権限を確認してください。\nエラー: " + err);
   }
 });
 
-// 再スタートボタン
 document.getElementById('restart-btn').addEventListener('click', () => {
   resultArea.style.display = 'none';
   setupArea.style.display = 'block';
 });
 
-// 次の問題を出題
+function startListening() {
+  if (listenTimer) clearTimeout(listenTimer);
+  statusText.textContent = "ギターを弾いてください 🎵";
+  statusText.style.color = "#007aff";
+  isListening = true;
+}
+
 function nextQuestion() {
   currentQuestion++;
   if (currentQuestion > totalQuestions) {
@@ -123,8 +135,8 @@ function nextQuestion() {
   isListening = false;
   stableCount = 0;
   lastDetectedMidi = -1;
+  if (listenTimer) clearTimeout(listenTimer);
 
-  // ランダムに弦（0〜5）とフレット（0〜12）を決定
   const s = strings[Math.floor(Math.random() * strings.length)];
   const fret = Math.floor(Math.random() * 13);
   targetMidi = s.openMidi + fret;
@@ -136,23 +148,28 @@ function nextQuestion() {
   document.getElementById('progress').textContent = `第 ${currentQuestion} / ${totalQuestions} 問`;
   document.getElementById('question-display').textContent = displayStr;
   statusText.textContent = "出題中...";
+  statusText.style.color = "#666";
   detectedText.textContent = "検知音: --";
 
-  // 音声読み上げ
+  // 音声読み上げ（iOS対策：cancelしてから少し待って発話＋強制移行タイマー）
+  window.speechSynthesis.cancel();
   const uttr = new SpeechSynthesisUtterance(speechStr);
   uttr.lang = "ja-JP";
   uttr.rate = 1.1;
+
   uttr.onend = () => {
-    // 読み上げ完了から0.3秒後にマイク判定開始（自分の声を拾わないため）
-    setTimeout(() => {
-      statusText.textContent = "ギターを弾いてください 🎵";
-      isListening = true;
-    }, 300);
+    setTimeout(startListening, 250);
   };
+  uttr.onerror = () => {
+    startListening();
+  };
+
   window.speechSynthesis.speak(uttr);
+
+  // 万が一iOSでonendが発火しない場合でも1.8秒後に必ずマイク待機へ移行
+  listenTimer = setTimeout(startListening, 1800);
 }
 
-// 効果音生成（Web Audio APIでピンポン・ブーを合成）
 function playSound(isCorrect) {
   const now = audioCtx.currentTime;
   const osc = audioCtx.createOscillator();
@@ -161,18 +178,16 @@ function playSound(isCorrect) {
   gain.connect(audioCtx.destination);
 
   if (isCorrect) {
-    // ピンポン（高いシ → 高いソ）
     osc.type = 'sine';
-    osc.frequency.setValueAtTime(987.77, now); // B5
-    osc.frequency.setValueAtTime(783.99, now + 0.15); // G5
+    osc.frequency.setValueAtTime(987.77, now);
+    osc.frequency.setValueAtTime(783.99, now + 0.15);
     gain.gain.setValueAtTime(0.3, now);
     gain.gain.exponentialRampToValueAtTime(0.01, now + 0.5);
     osc.start(now);
     osc.stop(now + 0.5);
   } else {
-    // ブー（低いブザー音）
     osc.type = 'sawtooth';
-    osc.frequency.setValueAtTime(110, now); // A2
+    osc.frequency.setValueAtTime(110, now);
     gain.gain.setValueAtTime(0.3, now);
     gain.gain.exponentialRampToValueAtTime(0.01, now + 0.4);
     osc.start(now);
@@ -180,42 +195,50 @@ function playSound(isCorrect) {
   }
 }
 
-// 結果表示
 function finishQuiz() {
   isListening = false;
+  volumeBar.style.width = "0%";
   questionArea.style.display = 'none';
   resultArea.style.display = 'block';
   document.getElementById('score-text').textContent = `${totalQuestions} 問中 ${score} 問正解！`;
 }
 
-// 音程解析ループ（自己相関法による基音検出）
 function detectPitchLoop() {
   requestAnimationFrame(detectPitchLoop);
-  if (!isListening) return;
+  if (!analyser) return;
 
   const bufferLength = analyser.fftSize;
   const buffer = new Float32Array(bufferLength);
   analyser.getFloatTimeDomainData(buffer);
 
-  const freq = autoCorrelate(buffer, audioCtx.sampleRate);
+  // 音量バーの表示更新（マイクが音を拾えているかの確認用）
+  let rms = 0;
+  for (let i = 0; i < bufferLength; i++) rms += buffer[i] * buffer[i];
+  rms = Math.sqrt(rms / bufferLength);
+  const barPercent = Math.min(100, Math.round(rms * 1500));
+  volumeBar.style.width = barPercent + "%";
+
+  if (!isListening) return;
+
+  const freq = autoCorrelate(buffer, audioCtx.sampleRate, rms);
   if (freq !== -1) {
-    // 周波数からMIDIノート番号へ変換
     const midi = Math.round(12 * (Math.log(freq / 440) / Math.log(2)) + 69);
     const noteName = noteNames[midi % 12] + (Math.floor(midi / 12) - 1);
     detectedText.textContent = `検知音: ${noteName} (${Math.round(freq)}Hz)`;
 
-    // 同じ音が連続して検知されたら確定（誤検知防止）
     if (midi === lastDetectedMidi) {
       stableCount++;
-      if (stableCount > 8) { // 約0.15秒安定したら判定
+      if (stableCount > 8) {
         isListening = false;
         if (midi === targetMidi) {
           score++;
           statusText.textContent = "⭕ 正解！（ピンポン）";
+          statusText.style.color = "#34c759";
           playSound(true);
         } else {
           const targetName = noteNames[targetMidi % 12] + (Math.floor(targetMidi / 12) - 1);
           statusText.textContent = `❌ 不正解... 正解は ${targetName}`;
+          statusText.style.color = "#ff3b30";
           playSound(false);
         }
         setTimeout(nextQuestion, 1500);
@@ -227,16 +250,11 @@ function detectPitchLoop() {
   }
 }
 
-// 自己相関アルゴリズム（倍音によるオクターブ誤検知を抑える計算）
-function autoCorrelate(buf, sampleRate) {
-  let SIZE = buf.length;
-  let rms = 0;
-  for (let i = 0; i < SIZE; i++) rms += buf[i] * buf[i];
-  rms = Math.sqrt(rms / SIZE);
-  
-  // 音量しきい値（生音用に少し敏感に設定。環境音がうるさい場合は 0.02〜0.05 に上げる）
-  if (rms < 0.015) return -1;
+function autoCorrelate(buf, sampleRate, rms) {
+  // 生音用に感度を少し高めに設定（0.008）
+  if (rms < 0.008) return -1;
 
+  let SIZE = buf.length;
   let r1 = 0, r2 = SIZE - 1, thres = 0.2;
   for (let i = 0; i < SIZE / 2; i++) if (Math.abs(buf[i]) < thres) { r1 = i; break; }
   for (let i = 1; i < SIZE / 2; i++) if (Math.abs(buf[SIZE - i]) < thres) { r2 = SIZE - i; break; }
@@ -263,3 +281,4 @@ function autoCorrelate(buf, sampleRate) {
 </script>
 </body>
 </html>
+
