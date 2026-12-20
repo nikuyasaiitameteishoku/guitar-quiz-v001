@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ギター指板テスト Ver 0.902</title>
+<title>ギター指板テスト Ver 0.903</title>
 <style>
   body { font-family: sans-serif; text-align: center; padding: 15px; background: #f4f4f9; color: #333; }
   .card { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); max-width: 480px; margin: 0 auto; }
@@ -38,7 +38,7 @@
 <div class="card">
   <div class="title-row">
     <h1>🎸 ギター指板トレーニング</h1>
-    <span class="version-badge">Ver 0.902</span>
+    <span class="version-badge">Ver 0.903</span>
   </div>
 
   <!-- スタート画面 -->
@@ -55,8 +55,8 @@
 
     <button id="start-btn">スタート（入力許可）</button>
     <p style="font-size: 0.8rem; color: #666; margin-top: 15px; line-height: 1.5;">
-      ※音名が合っていればオクターブ違い（0Fと12Fなど）も正解になります。<br>
-      ※♯（シャープ）と♭（フラット）の両方から出題されます。
+      ※調整したブースト倍率・反応ラインは端末ごとに自動保存されます。<br>
+      ※音名が合っていればオクターブ違い（0Fと12Fなど）も正解になります。
     </p>
   </div>
 
@@ -77,7 +77,7 @@
 
     <div class="slider-box">
       <div style="display:flex; justify-content:space-between; font-weight:bold;">
-        <span>入力ブースト（音の増幅）</span>
+        <span>入力ブースト（音の増幅・自動保存）</span>
         <span id="gain-val-text" style="color:#007aff;">1.5 倍</span>
       </div>
       <input type="range" id="gain-slider" min="0.5" max="15.0" step="0.5" value="1.5">
@@ -86,7 +86,7 @@
 
     <div class="slider-box">
       <div style="display:flex; justify-content:space-between; font-weight:bold;">
-        <span>反応ライン（赤線を超えると判定）</span>
+        <span>反応ライン（赤線を超えると判定・自動保存）</span>
         <span id="thresh-val-text">0.005</span>
       </div>
       <input type="range" id="thresh-slider" min="0.001" max="0.050" step="0.001" value="0.005">
@@ -124,20 +124,27 @@ const strings = [
   { name: "1弦", openMidi: 64 }
 ];
 
-// シャープ表記とフラット表記の定義（インデックス 0=C ～ 11=B）
 const sharpNames = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
 const flatNames  = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
 
 const sharpSpeechNames = ["シー", "シーシャープ", "ディー", "ディーシャープ", "イー", "エフ", "エフシャープ", "ジー", "ジーシャープ", "エー", "エーシャープ", "ビー"];
 const flatSpeechNames  = ["シー", "ディーフラット", "ディー", "イーフラット", "イー", "エフ", "ジーフラット", "ジー", "エーフラット", "エー", "ビーフラット", "ビー"];
 
+// 設定保存用キー
+const STORAGE_KEYS = {
+  questions: 'guitar_quiz_questions',
+  timeLimit: 'guitar_quiz_time_limit',
+  boost: 'guitar_quiz_boost',
+  threshold: 'guitar_quiz_threshold'
+};
+
 let totalQuestions = 5;
 let questionTimeLimit = 10;
 let currentQuestion = 0;
 let score = 0;
 let targetMidi = 0;
-let targetNoteClass = 0; // 0〜11の音名番号（オクターブ無視判定用）
-let targetNoteLabel = ""; // "D#" または "Eb"
+let targetNoteClass = 0;
+let targetNoteLabel = "";
 let currentDisplayStr = "";
 let isListening = false;
 
@@ -160,6 +167,7 @@ const detectedText = document.getElementById('detected-note');
 const volumeBar = document.getElementById('volume-bar');
 const timerDisplay = document.getElementById('timer-display');
 
+const totalQuestionsInput = document.getElementById('total-questions');
 const timeLimitSlider = document.getElementById('time-limit-slider');
 const timeLimitText = document.getElementById('time-limit-text');
 const gainSlider = document.getElementById('gain-slider');
@@ -168,9 +176,49 @@ const threshSlider = document.getElementById('thresh-slider');
 const threshMarker = document.getElementById('threshold-marker');
 const threshValText = document.getElementById('thresh-val-text');
 
+// 保存された設定の読み込み
+function loadSavedSettings() {
+  try {
+    const savedQ = localStorage.getItem(STORAGE_KEYS.questions);
+    const savedTime = localStorage.getItem(STORAGE_KEYS.timeLimit);
+    const savedBoost = localStorage.getItem(STORAGE_KEYS.boost);
+    const savedThresh = localStorage.getItem(STORAGE_KEYS.threshold);
+
+    if (savedQ !== null) totalQuestionsInput.value = savedQ;
+    if (savedTime !== null) {
+      questionTimeLimit = parseInt(savedTime, 10);
+      timeLimitSlider.value = questionTimeLimit;
+      timeLimitText.textContent = `${questionTimeLimit} 秒`;
+    }
+    if (savedBoost !== null) {
+      micBoost = parseFloat(savedBoost);
+      gainSlider.value = micBoost;
+      gainValText.textContent = `${micBoost.toFixed(1)} 倍`;
+    }
+    if (savedThresh !== null) {
+      rmsThreshold = parseFloat(savedThresh);
+      threshSlider.value = rmsThreshold;
+    }
+  } catch (e) {
+    // プライベートブラウズ等でlocalStorageが使えない場合は無視
+  }
+  updateThresholdUI();
+}
+
+function saveSetting(key, val) {
+  try {
+    localStorage.setItem(key, val);
+  } catch (e) {}
+}
+
+totalQuestionsInput.addEventListener('change', () => {
+  saveSetting(STORAGE_KEYS.questions, totalQuestionsInput.value);
+});
+
 timeLimitSlider.addEventListener('input', () => {
   questionTimeLimit = parseInt(timeLimitSlider.value, 10);
   timeLimitText.textContent = `${questionTimeLimit} 秒`;
+  saveSetting(STORAGE_KEYS.timeLimit, questionTimeLimit);
 });
 
 gainSlider.addEventListener('input', () => {
@@ -179,6 +227,7 @@ gainSlider.addEventListener('input', () => {
   if (gainNode) {
     gainNode.gain.value = micBoost;
   }
+  saveSetting(STORAGE_KEYS.boost, micBoost);
 });
 
 function updateThresholdUI() {
@@ -187,16 +236,20 @@ function updateThresholdUI() {
   const markerPercent = Math.min(100, Math.round(rmsThreshold * 2000));
   threshMarker.style.left = markerPercent + "%";
 }
-threshSlider.addEventListener('input', updateThresholdUI);
-updateThresholdUI();
 
-// 検知したMIDI番号を音名+オクターブ表記に変換（例: 47 -> B2）
+threshSlider.addEventListener('input', () => {
+  updateThresholdUI();
+  saveSetting(STORAGE_KEYS.threshold, rmsThreshold);
+});
+
+// 起動時に設定復元
+loadSavedSettings();
+
 function midiToFullName(midi) {
   if (midi < 0) return "時間切れ(無音)";
   return sharpNames[midi % 12] + (Math.floor(midi / 12) - 1);
 }
 
-// 音声読み上げ関数
 function speakText(text, onFinished) {
   try {
     window.speechSynthesis.cancel();
@@ -226,14 +279,14 @@ if ('speechSynthesis' in window) {
 }
 
 document.getElementById('start-btn').addEventListener('click', async () => {
-  totalQuestions = parseInt(document.getElementById('total-questions').value) || 5;
+  totalQuestions = parseInt(totalQuestionsInput.value, 10) || 5;
   questionTimeLimit = parseInt(timeLimitSlider.value, 10) || 10;
+  saveSetting(STORAGE_KEYS.questions, totalQuestions);
   currentQuestion = 0;
   score = 0;
   historyList = [];
 
   try {
-    // ユーザー操作直後に音声エンジンを軽くウェイクアップ
     if ('speechSynthesis' in window) {
       window.speechSynthesis.cancel();
     }
@@ -264,7 +317,6 @@ document.getElementById('start-btn').addEventListener('click', async () => {
     resultArea.style.display = 'none';
     questionArea.style.display = 'block';
 
-    // オーディオデバイス切替直後の無音を避けるため0.25秒待ってから第1問を発声
     setTimeout(() => {
       presentQuestion(generateQuestionData());
       detectPitchLoop();
@@ -324,14 +376,12 @@ function handleTimeout() {
   setTimeout(nextQuestion, 1500);
 }
 
-// 問題生成（♯と♭を50%ずつランダムに出題）
 function generateQuestionData() {
   const s = strings[Math.floor(Math.random() * strings.length)];
   const fret = Math.floor(Math.random() * 13);
   const midi = s.openMidi + fret;
   const noteIndex = midi % 12;
 
-  // 50%の確率でフラット表記（Db, Eb, Gb, Ab, Bb）を使用
   const useFlat = Math.random() < 0.5;
   const label = useFlat ? flatNames[noteIndex] : sharpNames[noteIndex];
   const speech = useFlat ? flatSpeechNames[noteIndex] : sharpSpeechNames[noteIndex];
@@ -454,7 +504,6 @@ function detectPitchLoop() {
         isListening = false;
         stopTimers();
 
-        // オクターブを問わず「音名（0〜11）」が一致していれば正解とする（0Fでも12Fでも24FでもOK）
         const isCorrect = (detectedNoteClass === targetNoteClass);
 
         if (isCorrect) {
@@ -515,7 +564,6 @@ function autoCorrelate(buf, sampleRate, rms) {
   if (c[0] === 0 || (maxval / c[0]) < 0.35) return -1;
 
   const freq = sampleRate / maxpos;
-  // ギターの音域（6弦開放E2=82Hz付近〜1弦24F=1318.5Hzまで対応）
   if (freq < 75 || freq > 1500) return -1;
 
   return freq;
@@ -523,3 +571,4 @@ function autoCorrelate(buf, sampleRate, rms) {
 </script>
 </body>
 </html>
+
