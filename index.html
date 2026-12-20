@@ -3,11 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ギター指板テスト（ライン入力最適化版）</title>
+<title>ギター指板テスト Ver 0.901</title>
 <style>
   body { font-family: sans-serif; text-align: center; padding: 15px; background: #f4f4f9; color: #333; }
   .card { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); max-width: 480px; margin: 0 auto; }
-  h1 { font-size: 1.3rem; margin-bottom: 15px; }
+  .title-row { display: flex; justify-content: space-between; align-items: center; margin-bottom: 15px; border-bottom: 1px solid #eee; padding-bottom: 10px; }
+  h1 { font-size: 1.25rem; margin: 0; }
+  .version-badge { font-size: 0.8rem; color: #666; background: #f0f0f5; padding: 3px 8px; border-radius: 6px; font-weight: bold; }
   input[type="number"] { font-size: 1.2rem; width: 60px; padding: 5px; text-align: center; }
   button { font-size: 1.1rem; padding: 12px 24px; margin-top: 15px; border: none; border-radius: 8px; background: #007aff; color: white; cursor: pointer; width: 100%; }
   #question-area { display: none; margin-top: 15px; }
@@ -34,7 +36,10 @@
 <body>
 
 <div class="card">
-  <h1>🎸 ギター指板トレーニング</h1>
+  <div class="title-row">
+    <h1>🎸 ギター指板トレーニング</h1>
+    <span class="version-badge">Ver 0.901</span>
+  </div>
 
   <!-- スタート画面 -->
   <div id="setup-area">
@@ -419,7 +424,6 @@ function detectPitchLoop() {
 
     if (midi === lastDetectedMidi) {
       stableCount++;
-      // 3フレーム（約0.05秒）同じ音が続けば即座に確定
       if (stableCount >= 3) {
         isListening = false;
         stopTimers();
@@ -455,6 +459,7 @@ function detectPitchLoop() {
   }
 }
 
+// ライン入力最適化・自己相関アルゴリズム
 function autoCorrelate(buf, sampleRate, rms) {
   if (rms < rmsThreshold) return -1;
 
@@ -476,35 +481,18 @@ function autoCorrelate(buf, sampleRate, rms) {
 
   let d = 0;
   while (c[d] > c[d + 1]) d++;
+
+  // 最初の最も高いピーク（基音）を素直に検出する
   let maxval = -1, maxpos = -1;
   for (let i = d; i < SIZE; i++) {
     if (c[i] > maxval) { maxval = c[i]; maxpos = i; }
   }
 
-  // ライン入力の減衰音でも途切れないよう明瞭度基準を0.35に緩和
   if (c[0] === 0 || (maxval / c[0]) < 0.35) return -1;
 
-  let bestPos = maxpos;
-  for (let mult of [4, 3, 2]) {
-    let subPos = maxpos * mult;
-    if (subPos < SIZE - 5) {
-      let localMax = -1;
-      let localPos = subPos;
-      for (let k = subPos - 4; k <= subPos + 4; k++) {
-        if (k >= 0 && k < SIZE && c[k] > localMax) {
-          localMax = c[k];
-          localPos = k;
-        }
-      }
-      if (localMax > maxval * 0.65) {
-        bestPos = localPos;
-        break;
-      }
-    }
-  }
-
-  const freq = sampleRate / bestPos;
-  if (freq < 65 || freq > 1200) return -1;
+  const freq = sampleRate / maxpos;
+  // ギターの音域（6弦開放E2=82Hz付近〜1弦24F=1318Hz）
+  if (freq < 75 || freq > 1400) return -1;
 
   return freq;
 }
