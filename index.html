@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ギター指板テスト Ver 0.901</title>
+<title>ギター指板テスト Ver 0.902</title>
 <style>
   body { font-family: sans-serif; text-align: center; padding: 15px; background: #f4f4f9; color: #333; }
   .card { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); max-width: 480px; margin: 0 auto; }
@@ -38,7 +38,7 @@
 <div class="card">
   <div class="title-row">
     <h1>🎸 ギター指板トレーニング</h1>
-    <span class="version-badge">Ver 0.901</span>
+    <span class="version-badge">Ver 0.902</span>
   </div>
 
   <!-- スタート画面 -->
@@ -55,8 +55,8 @@
 
     <button id="start-btn">スタート（入力許可）</button>
     <p style="font-size: 0.8rem; color: #666; margin-top: 15px; line-height: 1.5;">
-      ※GO:MIXER接続時はヘッドホン端子から出題音声が流れます。<br>
-      ※同じ高さの音（例: 5弦Bと6弦7FのB）はどちらも正解になります。
+      ※音名が合っていればオクターブ違い（0Fと12Fなど）も正解になります。<br>
+      ※♯（シャープ）と♭（フラット）の両方から出題されます。
     </p>
   </div>
 
@@ -71,26 +71,26 @@
     
     <div class="meter-wrap">
       <div class="meter-bar" id="volume-bar"></div>
-      <div class="threshold-line" id="threshold-marker" style="left: 16%;"></div>
+      <div class="threshold-line" id="threshold-marker" style="left: 10%;"></div>
     </div>
     <div class="detected" id="detected-note">検知音: --</div>
 
     <div class="slider-box">
       <div style="display:flex; justify-content:space-between; font-weight:bold;">
         <span>入力ブースト（音の増幅）</span>
-        <span id="gain-val-text" style="color:#007aff;">2.0 倍</span>
+        <span id="gain-val-text" style="color:#007aff;">1.5 倍</span>
       </div>
-      <input type="range" id="gain-slider" min="0.5" max="15.0" step="0.5" value="2.0">
-      <div style="color:#777; font-size:0.75rem; margin-top:2px;">※ライン入力は 1.0〜2.5倍、生音マイクは 6.0〜10.0倍 が目安</div>
+      <input type="range" id="gain-slider" min="0.5" max="15.0" step="0.5" value="1.5">
+      <div style="color:#777; font-size:0.75rem; margin-top:2px;">※ライン入力目安: iPad=1.0倍 / iPhone=2.0倍</div>
     </div>
 
     <div class="slider-box">
       <div style="display:flex; justify-content:space-between; font-weight:bold;">
         <span>反応ライン（赤線を超えると判定）</span>
-        <span id="thresh-val-text">0.008</span>
+        <span id="thresh-val-text">0.005</span>
       </div>
-      <input type="range" id="thresh-slider" min="0.001" max="0.050" step="0.001" value="0.008">
-      <div style="color:#777; font-size:0.75rem; margin-top:2px;">※誤反応する場合は右へ、反応しない場合は左へ</div>
+      <input type="range" id="thresh-slider" min="0.001" max="0.050" step="0.001" value="0.005">
+      <div style="color:#777; font-size:0.75rem; margin-top:2px;">※ライン入力目安: iPad=0.003 / iPhone=0.005</div>
     </div>
   </div>
 
@@ -103,7 +103,7 @@
         <tr>
           <th>問</th>
           <th>出題</th>
-          <th>正解音</th>
+          <th>正解音名</th>
           <th>あなたの音</th>
           <th>判定</th>
         </tr>
@@ -123,14 +123,21 @@ const strings = [
   { name: "2弦", openMidi: 59 },
   { name: "1弦", openMidi: 64 }
 ];
-const noteNames = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
-const noteSpeechNames = ["シー", "シーシャープ", "ディー", "ディーシャープ", "イー", "エフ", "エフシャープ", "ジー", "ジーシャープ", "エー", "エーシャープ", "ビー"];
+
+// シャープ表記とフラット表記の定義（インデックス 0=C ～ 11=B）
+const sharpNames = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const flatNames  = ["C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B"];
+
+const sharpSpeechNames = ["シー", "シーシャープ", "ディー", "ディーシャープ", "イー", "エフ", "エフシャープ", "ジー", "ジーシャープ", "エー", "エーシャープ", "ビー"];
+const flatSpeechNames  = ["シー", "ディーフラット", "ディー", "イーフラット", "イー", "エフ", "ジーフラット", "ジー", "エーフラット", "エー", "ビーフラット", "ビー"];
 
 let totalQuestions = 5;
 let questionTimeLimit = 10;
 let currentQuestion = 0;
 let score = 0;
 let targetMidi = 0;
+let targetNoteClass = 0; // 0〜11の音名番号（オクターブ無視判定用）
+let targetNoteLabel = ""; // "D#" または "Eb"
 let currentDisplayStr = "";
 let isListening = false;
 
@@ -142,8 +149,8 @@ let historyList = [];
 let audioCtx, analyser, micStream, gainNode;
 let stableCount = 0;
 let lastDetectedMidi = -1;
-let rmsThreshold = 0.008;
-let micBoost = 2.0;
+let rmsThreshold = 0.005;
+let micBoost = 1.5;
 
 const setupArea = document.getElementById('setup-area');
 const questionArea = document.getElementById('question-area');
@@ -183,11 +190,13 @@ function updateThresholdUI() {
 threshSlider.addEventListener('input', updateThresholdUI);
 updateThresholdUI();
 
+// 検知したMIDI番号を音名+オクターブ表記に変換（例: 47 -> B2）
 function midiToFullName(midi) {
   if (midi < 0) return "時間切れ(無音)";
-  return noteNames[midi % 12] + (Math.floor(midi / 12) - 1);
+  return sharpNames[midi % 12] + (Math.floor(midi / 12) - 1);
 }
 
+// 音声読み上げ関数
 function speakText(text, onFinished) {
   try {
     window.speechSynthesis.cancel();
@@ -224,7 +233,10 @@ document.getElementById('start-btn').addEventListener('click', async () => {
   historyList = [];
 
   try {
-    const firstQ = generateQuestionData();
+    // ユーザー操作直後に音声エンジンを軽くウェイクアップ
+    if ('speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
 
     if (!audioCtx) {
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
@@ -252,8 +264,11 @@ document.getElementById('start-btn').addEventListener('click', async () => {
     resultArea.style.display = 'none';
     questionArea.style.display = 'block';
 
-    presentQuestion(firstQ);
-    detectPitchLoop();
+    // オーディオデバイス切替直後の無音を避けるため0.25秒待ってから第1問を発声
+    setTimeout(() => {
+      presentQuestion(generateQuestionData());
+      detectPitchLoop();
+    }, 250);
   } catch (err) {
     alert("オーディオ入力の起動に失敗しました。\nエラー: " + err);
   }
@@ -294,15 +309,14 @@ function handleTimeout() {
   isListening = false;
   stopTimers();
 
-  const targetFullName = midiToFullName(targetMidi);
-  statusText.textContent = `⏰ 時間切れ... 正解は ${targetFullName}`;
+  statusText.textContent = `⏰ 時間切れ... 正解は ${targetNoteLabel}`;
   statusText.style.color = "#ff3b30";
   playSound(false);
 
   historyList.push({
     num: currentQuestion,
     question: currentDisplayStr,
-    expected: targetFullName,
+    expected: targetNoteLabel,
     actual: "時間切れ",
     isCorrect: false
   });
@@ -310,15 +324,24 @@ function handleTimeout() {
   setTimeout(nextQuestion, 1500);
 }
 
+// 問題生成（♯と♭を50%ずつランダムに出題）
 function generateQuestionData() {
   const s = strings[Math.floor(Math.random() * strings.length)];
   const fret = Math.floor(Math.random() * 13);
   const midi = s.openMidi + fret;
   const noteIndex = midi % 12;
+
+  // 50%の確率でフラット表記（Db, Eb, Gb, Ab, Bb）を使用
+  const useFlat = Math.random() < 0.5;
+  const label = useFlat ? flatNames[noteIndex] : sharpNames[noteIndex];
+  const speech = useFlat ? flatSpeechNames[noteIndex] : sharpSpeechNames[noteIndex];
+
   return {
     midi: midi,
-    displayStr: `${s.name} ${noteNames[noteIndex]}`,
-    speechStr: `${s.name}、${noteSpeechNames[noteIndex]}`
+    noteClass: noteIndex,
+    noteLabel: label,
+    displayStr: `${s.name} ${label}`,
+    speechStr: `${s.name}、${speech}`
   };
 }
 
@@ -330,6 +353,8 @@ function presentQuestion(qData) {
   stopTimers();
 
   targetMidi = qData.midi;
+  targetNoteClass = qData.noteClass;
+  targetNoteLabel = qData.noteLabel;
   currentDisplayStr = qData.displayStr;
 
   document.getElementById('progress').textContent = `第 ${currentQuestion} / ${totalQuestions} 問`;
@@ -340,7 +365,7 @@ function presentQuestion(qData) {
   detectedText.textContent = "検知音: --";
 
   speakText(qData.speechStr, startListening);
-  listenTimer = setTimeout(startListening, 1800);
+  listenTimer = setTimeout(startListening, 2000);
 }
 
 function nextQuestion() {
@@ -419,6 +444,7 @@ function detectPitchLoop() {
   const freq = autoCorrelate(buffer, audioCtx.sampleRate, rms);
   if (freq !== -1) {
     const midi = Math.round(12 * (Math.log(freq / 440) / Math.log(2)) + 69);
+    const detectedNoteClass = midi % 12;
     const detectedFullName = midiToFullName(midi);
     detectedText.textContent = `検知音: ${detectedFullName} (${Math.round(freq)}Hz)`;
 
@@ -428,8 +454,8 @@ function detectPitchLoop() {
         isListening = false;
         stopTimers();
 
-        const targetFullName = midiToFullName(targetMidi);
-        const isCorrect = (midi === targetMidi);
+        // オクターブを問わず「音名（0〜11）」が一致していれば正解とする（0Fでも12Fでも24FでもOK）
+        const isCorrect = (detectedNoteClass === targetNoteClass);
 
         if (isCorrect) {
           score++;
@@ -437,7 +463,7 @@ function detectPitchLoop() {
           statusText.style.color = "#34c759";
           playSound(true);
         } else {
-          statusText.textContent = `❌ 不正解（入力: ${detectedFullName} / 正解: ${targetFullName}）`;
+          statusText.textContent = `❌ 不正解（入力: ${detectedFullName} / 正解: ${targetNoteLabel}）`;
           statusText.style.color = "#ff3b30";
           playSound(false);
         }
@@ -445,7 +471,7 @@ function detectPitchLoop() {
         historyList.push({
           num: currentQuestion,
           question: currentDisplayStr,
-          expected: targetFullName,
+          expected: targetNoteLabel,
           actual: detectedFullName,
           isCorrect: isCorrect
         });
@@ -459,7 +485,6 @@ function detectPitchLoop() {
   }
 }
 
-// ライン入力最適化・自己相関アルゴリズム
 function autoCorrelate(buf, sampleRate, rms) {
   if (rms < rmsThreshold) return -1;
 
@@ -482,7 +507,6 @@ function autoCorrelate(buf, sampleRate, rms) {
   let d = 0;
   while (c[d] > c[d + 1]) d++;
 
-  // 最初の最も高いピーク（基音）を素直に検出する
   let maxval = -1, maxpos = -1;
   for (let i = d; i < SIZE; i++) {
     if (c[i] > maxval) { maxval = c[i]; maxpos = i; }
@@ -491,12 +515,11 @@ function autoCorrelate(buf, sampleRate, rms) {
   if (c[0] === 0 || (maxval / c[0]) < 0.35) return -1;
 
   const freq = sampleRate / maxpos;
-  // ギターの音域（6弦開放E2=82Hz付近〜1弦24F=1318Hz）
-  if (freq < 75 || freq > 1400) return -1;
+  // ギターの音域（6弦開放E2=82Hz付近〜1弦24F=1318.5Hzまで対応）
+  if (freq < 75 || freq > 1500) return -1;
 
   return freq;
 }
 </script>
 </body>
 </html>
-
