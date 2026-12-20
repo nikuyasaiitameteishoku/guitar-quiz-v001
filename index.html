@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>ギター指板テスト（試作版）</title>
+<style>
+  body { font-family: sans-serif; text-align: center; padding: 20px; background: #f4f4f9; color: #333; }
+  .card { background: white; padding: 25px; border-radius: 12px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); max-width: 400px; margin: 0 auto; }
+  h1 { font-size: 1.4rem; margin-bottom: 20px; }
+  input[type="number"] { font-size: 1.2rem; width: 60px; padding: 5px; text-align: center; }
+  button { font-size: 1.2rem; padding: 12px 24px; margin-top: 15px; border: none; border-radius: 8px; background: #007aff; color: white; cursor: pointer; width: 100%; }
+  button:disabled { background: #ccc; }
+  #question-area { display: none; margin-top: 20px; }
+  .question-text { font-size: 2.2rem; font-weight: bold; color: #007aff; margin: 20px 0; }
+  .status { font-size: 1rem; color: #666; min-height: 24px; }
+  .detected { font-size: 0.9rem; color: #999; margin-top: 10px; }
+  #result-area { display: none; margin-top: 20px; }
+</style>
+</head>
+<body>
+
+<div class="card">
+  <h1>🎸 ギター指板トレーニング</h1>
+
+  <!-- スタート画面 -->
+  <div id="setup-area">
+    <p>問題数: <input type="number" id="total-questions" value="5" min="1" max="50"> 問</p>
+    <button id="start-btn">スタート（マイク許可）</button>
+    <p style="font-size: 0.8rem; color: #666; margin-top: 15px;">※開始時にマイクの使用を許可してください。<br>※0〜12フレットの範囲から出題されます。</p>
+  </div>
+
+  <!-- 出題画面 -->
+  <div id="question-area">
+    <div id="progress">第 1 / 5 問</div>
+    <div class="question-text" id="question-display">5弦 D#</div>
+    <div class="status" id="status-text">出題中...</div>
+    <div class="detected" id="detected-note">検知音: --</div>
+  </div>
+
+  <!-- 結果画面 -->
+  <div id="result-area">
+    <h2>テスト終了！</h2>
+    <p id="score-text" style="font-size: 1.5rem; font-weight: bold;"></p>
+    <button id="restart-btn">もう一度挑戦する</button>
+  </div>
+</div>
+
+<script>
+// 1. ギターの弦と音の定義（開放弦のMIDIノート番号: 6弦E2=40, 5弦A2=45, 4弦D3=50, 3弦G3=55, 2弦B3=59, 1弦E4=64）
+const strings = [
+  { name: "6弦", openMidi: 40 },
+  { name: "5弦", openMidi: 45 },
+  { name: "4弦", openMidi: 50 },
+  { name: "3弦", openMidi: 55 },
+  { name: "2弦", openMidi: 59 },
+  { name: "1弦", openMidi: 64 }
+];
+const noteNames = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+const noteSpeechNames = ["シー", "シーシャープ", "ディー", "ディーシャープ", "イー", "エフ", "エフシャープ", "ジー", "ジーシャープ", "エー", "エーシャープ", "ビー"];
+
+let totalQuestions = 5;
+let currentQuestion = 0;
+let score = 0;
+let targetMidi = 0;
+let isListening = false;
+
+// 音声解析用変数
+let audioCtx, analyser, micStream;
+let stableCount = 0;
+let lastDetectedMidi = -1;
+
+// DOM要素
+const setupArea = document.getElementById('setup-area');
+const questionArea = document.getElementById('question-area');
+const resultArea = document.getElementById('result-area');
+const statusText = document.getElementById('status-text');
+const detectedText = document.getElementById('detected-note');
+
+// スタートボタン処理
+document.getElementById('start-btn').addEventListener('click', async () => {
+  totalQuestions = parseInt(document.getElementById('total-questions').value) || 5;
+  currentQuestion = 0;
+  score = 0;
+
+  try {
+    // マイクの初期化（iOS Safari対応）
+    if (!audioCtx) {
+      audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      micStream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false } });
+      const source = audioCtx.createMediaStreamSource(micStream);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 2048;
+      source.connect(analyser);
+    }
+    if (audioCtx.state === 'suspended') await audioCtx.resume();
+
+    setupArea.style.display = 'none';
+    resultArea.style.display = 'none';
+    questionArea.style.display = 'block';
+
+    nextQuestion();
+    detectPitchLoop();
+  } catch (err) {
+    alert("マイクの起動に失敗しました。HTTPS環境でアクセスしているか、マイク権限を確認してください。\nエラー: " + err);
+  }
+});
+
+// 再スタートボタン
+document.getElementById('restart-btn').addEventListener('click', () => {
+  resultArea.style.display = 'none';
+  setupArea.style.display = 'block';
+});
+
+// 次の問題を出題
+function nextQuestion() {
+  currentQuestion++;
+  if (currentQuestion > totalQuestions) {
+    finishQuiz();
+    return;
+  }
+
+  isListening = false;
+  stableCount = 0;
+  lastDetectedMidi = -1;
+
+  // ランダムに弦（0〜5）とフレット（0〜12）を決定
+  const s = strings[Math.floor(Math.random() * strings.length)];
+  const fret = Math.floor(Math.random() * 13);
+  targetMidi = s.openMidi + fret;
+
+  const noteIndex = targetMidi % 12;
+  const displayStr = `${s.name} ${noteNames[noteIndex]}`;
+  const speechStr = `${s.name}、${noteSpeechNames[noteIndex]}`;
+
+  document.getElementById('progress').textContent = `第 ${currentQuestion} / ${totalQuestions} 問`;
+  document.getElementById('question-display').textContent = displayStr;
+  statusText.textContent = "出題中...";
+  detectedText.textContent = "検知音: --";
+
+  // 音声読み上げ
+  const uttr = new SpeechSynthesisUtterance(speechStr);
+  uttr.lang = "ja-JP";
+  uttr.rate = 1.1;
+  uttr.onend = () => {
+    // 読み上げ完了から0.3秒後にマイク判定開始（自分の声を拾わないため）
+    setTimeout(() => {
+      statusText.textContent = "ギターを弾いてください 🎵";
+      isListening = true;
+    }, 300);
+  };
+  window.speechSynthesis.speak(uttr);
+}
+
+// 効果音生成（Web Audio APIでピンポン・ブーを合成）
+function playSound(isCorrect) {
+  const now = audioCtx.currentTime;
+  const osc = audioCtx.createOscillator();
+  const gain = audioCtx.createGain();
+  osc.connect(gain);
+  gain.connect(audioCtx.destination);
+
+  if (isCorrect) {
+    // ピンポン（高いシ → 高いソ）
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(987.77, now); // B5
+    osc.frequency.setValueAtTime(783.99, now + 0.15); // G5
+    gain.gain.setValueAtTime(0.3, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.5);
+    osc.start(now);
+    osc.stop(now + 0.5);
+  } else {
+    // ブー（低いブザー音）
+    osc.type = 'sawtooth';
+    osc.frequency.setValueAtTime(110, now); // A2
+    gain.gain.setValueAtTime(0.3, now);
+    gain.gain.exponentialRampToValueAtTime(0.01, now + 0.4);
+    osc.start(now);
+    osc.stop(now + 0.4);
+  }
+}
+
+// 結果表示
+function finishQuiz() {
+  isListening = false;
+  questionArea.style.display = 'none';
+  resultArea.style.display = 'block';
+  document.getElementById('score-text').textContent = `${totalQuestions} 問中 ${score} 問正解！`;
+}
+
+// 音程解析ループ（自己相関法による基音検出）
+function detectPitchLoop() {
+  requestAnimationFrame(detectPitchLoop);
+  if (!isListening) return;
+
+  const bufferLength = analyser.fftSize;
+  const buffer = new Float32Array(bufferLength);
+  analyser.getFloatTimeDomainData(buffer);
+
+  const freq = autoCorrelate(buffer, audioCtx.sampleRate);
+  if (freq !== -1) {
+    // 周波数からMIDIノート番号へ変換
+    const midi = Math.round(12 * (Math.log(freq / 440) / Math.log(2)) + 69);
+    const noteName = noteNames[midi % 12] + (Math.floor(midi / 12) - 1);
+    detectedText.textContent = `検知音: ${noteName} (${Math.round(freq)}Hz)`;
+
+    // 同じ音が連続して検知されたら確定（誤検知防止）
+    if (midi === lastDetectedMidi) {
+      stableCount++;
+      if (stableCount > 8) { // 約0.15秒安定したら判定
+        isListening = false;
+        if (midi === targetMidi) {
+          score++;
+          statusText.textContent = "⭕ 正解！（ピンポン）";
+          playSound(true);
+        } else {
+          const targetName = noteNames[targetMidi % 12] + (Math.floor(targetMidi / 12) - 1);
+          statusText.textContent = `❌ 不正解... 正解は ${targetName}`;
+          playSound(false);
+        }
+        setTimeout(nextQuestion, 1500);
+      }
+    } else {
+      lastDetectedMidi = midi;
+      stableCount = 0;
+    }
+  }
+}
+
+// 自己相関アルゴリズム（倍音によるオクターブ誤検知を抑える計算）
+function autoCorrelate(buf, sampleRate) {
+  let SIZE = buf.length;
+  let rms = 0;
+  for (let i = 0; i < SIZE; i++) rms += buf[i] * buf[i];
+  rms = Math.sqrt(rms / SIZE);
+  
+  // 音量しきい値（生音用に少し敏感に設定。環境音がうるさい場合は 0.02〜0.05 に上げる）
+  if (rms < 0.015) return -1;
+
+  let r1 = 0, r2 = SIZE - 1, thres = 0.2;
+  for (let i = 0; i < SIZE / 2; i++) if (Math.abs(buf[i]) < thres) { r1 = i; break; }
+  for (let i = 1; i < SIZE / 2; i++) if (Math.abs(buf[SIZE - i]) < thres) { r2 = SIZE - i; break; }
+
+  buf = buf.slice(r1, r2);
+  SIZE = buf.length;
+
+  let c = new Array(SIZE).fill(0);
+  for (let i = 0; i < SIZE; i++) {
+    for (let j = 0; j < SIZE - i; j++) {
+      c[i] = c[i] + buf[j] * buf[j + i];
+    }
+  }
+
+  let d = 0;
+  while (c[d] > c[d + 1]) d++;
+  let maxval = -1, maxpos = -1;
+  for (let i = d; i < SIZE; i++) {
+    if (c[i] > maxval) { maxval = c[i]; maxpos = i; }
+  }
+  let T0 = maxpos;
+  return sampleRate / T0;
+}
+</script>
+</body>
+</html>
