@@ -3,21 +3,35 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ギター指板テスト（試作版）</title>
+<title>ギター指板テスト（改良版）</title>
 <style>
-  body { font-family: sans-serif; text-align: center; padding: 20px; background: #f4f4f9; color: #333; }
-  .card { background: white; padding: 25px; border-radius: 12px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); max-width: 400px; margin: 0 auto; }
-  h1 { font-size: 1.4rem; margin-bottom: 20px; }
+  body { font-family: sans-serif; text-align: center; padding: 15px; background: #f4f4f9; color: #333; }
+  .card { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); max-width: 480px; margin: 0 auto; }
+  h1 { font-size: 1.3rem; margin-bottom: 15px; }
   input[type="number"] { font-size: 1.2rem; width: 60px; padding: 5px; text-align: center; }
-  button { font-size: 1.2rem; padding: 12px 24px; margin-top: 15px; border: none; border-radius: 8px; background: #007aff; color: white; cursor: pointer; width: 100%; }
-  button:disabled { background: #ccc; }
-  #question-area { display: none; margin-top: 20px; }
-  .question-text { font-size: 2.2rem; font-weight: bold; color: #007aff; margin: 20px 0; }
+  button { font-size: 1.1rem; padding: 12px 24px; margin-top: 15px; border: none; border-radius: 8px; background: #007aff; color: white; cursor: pointer; width: 100%; }
+  #question-area { display: none; margin-top: 15px; }
+  .header-info { display: flex; justify-content: space-between; font-size: 0.95rem; color: #555; font-weight: bold; }
+  .question-text { font-size: 2.3rem; font-weight: bold; color: #007aff; margin: 15px 0; }
   .status { font-size: 1.1rem; font-weight: bold; color: #333; min-height: 28px; }
-  .detected { font-size: 0.9rem; color: #666; margin-top: 10px; }
-  .meter-bg { width: 100%; height: 10px; background: #e0e0e0; border-radius: 5px; margin-top: 12px; overflow: hidden; }
+  .detected { font-size: 0.9rem; color: #666; margin-top: 8px; }
+  
+  /* 音量メーターとしきい値マーカー */
+  .meter-wrap { position: relative; width: 100%; height: 14px; background: #e0e0e0; border-radius: 7px; margin-top: 12px; overflow: hidden; }
   .meter-bar { width: 0%; height: 100%; background: #34c759; transition: width 0.05s; }
-  #result-area { display: none; margin-top: 20px; }
+  .threshold-line { position: absolute; top: 0; bottom: 0; width: 3px; background: #ff3b30; z-index: 2; }
+  
+  /* 感度スライダー */
+  .slider-box { margin-top: 15px; padding: 10px; background: #f9f9fb; border-radius: 8px; font-size: 0.85rem; text-align: left; }
+  .slider-box input[type="range"] { width: 100%; margin-top: 5px; }
+
+  /* 結果テーブル */
+  #result-area { display: none; margin-top: 15px; }
+  table { width: 100%; border-collapse: collapse; margin-top: 15px; font-size: 0.85rem; }
+  th, td { border: 1px solid #ddd; padding: 6px 4px; text-align: center; }
+  th { background: #f0f0f5; }
+  .ok { color: #34c759; font-weight: bold; }
+  .ng { color: #ff3b30; font-weight: bold; }
 </style>
 </head>
 <body>
@@ -28,23 +42,55 @@
   <!-- スタート画面 -->
   <div id="setup-area">
     <p>問題数: <input type="number" id="total-questions" value="5" min="1" max="50"> 問</p>
-    <button id="start-btn">スタート（マイク許可）</button>
-    <p style="font-size: 0.8rem; color: #666; margin-top: 15px;">※マナーモード（消音）を解除してください。<br>※0〜12フレットの範囲から出題されます。</p>
+    <button id="start-btn">スタート（マイク/入力許可）</button>
+    <p style="font-size: 0.8rem; color: #666; margin-top: 15px; line-height: 1.5;">
+      ※マナーモード（消音）を解除してください。<br>
+      ※同じ高さの音（例: 5弦Bと6弦7FのB）はどちらも正解になります。<br>
+      ※制限時間は1問10秒です。
+    </p>
   </div>
 
   <!-- 出題画面 -->
   <div id="question-area">
-    <div id="progress">第 1 / 5 問</div>
-    <div class="question-text" id="question-display">5弦 D#</div>
+    <div class="header-info">
+      <span id="progress">第 1 / 5 問</span>
+      <span id="timer-display" style="color: #ff9500;">残り 10.0 秒</span>
+    </div>
+    <div class="question-text" id="question-display">5弦 B</div>
     <div class="status" id="status-text">出題中...</div>
-    <div class="meter-bg"><div class="meter-bar" id="volume-bar"></div></div>
+    
+    <div class="meter-wrap">
+      <div class="meter-bar" id="volume-bar"></div>
+      <div class="threshold-line" id="threshold-marker" style="left: 15%;"></div>
+    </div>
     <div class="detected" id="detected-note">検知音: --</div>
+
+    <div class="slider-box">
+      <div style="display:flex; justify-content:space-between;">
+        <span>反応ライン（赤線を超えると判定）</span>
+        <span id="thresh-val-text">標準 (0.015)</span>
+      </div>
+      <input type="range" id="thresh-slider" min="0.002" max="0.080" step="0.001" value="0.015">
+      <div style="color:#777; font-size:0.75rem; margin-top:3px;">※雑音で勝手になる場合は右へ、反応しない場合は左へ</div>
+    </div>
   </div>
 
   <!-- 結果画面 -->
   <div id="result-area">
     <h2>テスト終了！</h2>
-    <p id="score-text" style="font-size: 1.5rem; font-weight: bold;"></p>
+    <p id="score-text" style="font-size: 1.4rem; font-weight: bold; margin: 10px 0;"></p>
+    <table>
+      <thead>
+        <tr>
+          <th>問</th>
+          <th>出題</th>
+          <th>正解音</th>
+          <th>あなたの音</th>
+          <th>判定</th>
+        </tr>
+      </thead>
+      <tbody id="history-body"></tbody>
+    </table>
     <button id="restart-btn">もう一度挑戦する</button>
   </div>
 </div>
@@ -65,12 +111,18 @@ let totalQuestions = 5;
 let currentQuestion = 0;
 let score = 0;
 let targetMidi = 0;
+let currentDisplayStr = "";
 let isListening = false;
+
 let listenTimer = null;
+let countdownInterval = null;
+let timeLeft = 10.0;
+let historyList = [];
 
 let audioCtx, analyser, micStream;
 let stableCount = 0;
 let lastDetectedMidi = -1;
+let rmsThreshold = 0.015;
 
 const setupArea = document.getElementById('setup-area');
 const questionArea = document.getElementById('question-area');
@@ -78,22 +130,47 @@ const resultArea = document.getElementById('result-area');
 const statusText = document.getElementById('status-text');
 const detectedText = document.getElementById('detected-note');
 const volumeBar = document.getElementById('volume-bar');
+const timerDisplay = document.getElementById('timer-display');
+const threshSlider = document.getElementById('thresh-slider');
+const threshMarker = document.getElementById('threshold-marker');
+const threshValText = document.getElementById('thresh-val-text');
+
+// スライダー操作時の処理
+function updateThresholdUI() {
+  rmsThreshold = parseFloat(threshSlider.value);
+  threshValText.textContent = rmsThreshold.toFixed(3);
+  const markerPercent = Math.min(100, Math.round(rmsThreshold * 1000));
+  threshMarker.style.left = markerPercent + "%";
+}
+threshSlider.addEventListener('input', updateThresholdUI);
+updateThresholdUI();
+
+// MIDI番号を音名+オクターブ表記に変換（例: 47 -> B2）
+function midiToFullName(midi) {
+  if (midi < 0) return "時間切れ(無音)";
+  return noteNames[midi % 12] + (Math.floor(midi / 12) - 1);
+}
 
 document.getElementById('start-btn').addEventListener('click', async () => {
   totalQuestions = parseInt(document.getElementById('total-questions').value) || 5;
   currentQuestion = 0;
   score = 0;
+  historyList = [];
 
   try {
-    // iOS Safari用：ユーザー操作直後に音声合成を一度初期化
     window.speechSynthesis.cancel();
     const dummyUttr = new SpeechSynthesisUtterance("");
     window.speechSynthesis.speak(dummyUttr);
 
     if (!audioCtx) {
       audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      // iPhoneでの無反応を防ぐため、通話用ノイズ除去(echoCancellation等)をすべて無効化
       micStream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: false }
+        audio: {
+          echoCancellation: false,
+          noiseSuppression: false,
+          autoGainControl: false
+        }
       });
       const source = audioCtx.createMediaStreamSource(micStream);
       analyser = audioCtx.createAnalyser();
@@ -109,7 +186,7 @@ document.getElementById('start-btn').addEventListener('click', async () => {
     nextQuestion();
     detectPitchLoop();
   } catch (err) {
-    alert("マイクの起動に失敗しました。権限を確認してください。\nエラー: " + err);
+    alert("マイク/オーディオ入力の起動に失敗しました。\nエラー: " + err);
   }
 });
 
@@ -118,11 +195,52 @@ document.getElementById('restart-btn').addEventListener('click', () => {
   setupArea.style.display = 'block';
 });
 
-function startListening() {
+function stopTimers() {
   if (listenTimer) clearTimeout(listenTimer);
+  if (countdownInterval) clearInterval(countdownInterval);
+}
+
+function startListening() {
+  stopTimers();
   statusText.textContent = "ギターを弾いてください 🎵";
   statusText.style.color = "#007aff";
   isListening = true;
+
+  // 10秒カウントダウン開始
+  timeLeft = 10.0;
+  timerDisplay.textContent = `残り ${timeLeft.toFixed(1)} 秒`;
+  countdownInterval = setInterval(() => {
+    timeLeft -= 0.1;
+    if (timeLeft <= 0) {
+      timeLeft = 0;
+      timerDisplay.textContent = "残り 0.0 秒";
+      handleTimeout();
+    } else {
+      timerDisplay.textContent = `残り ${timeLeft.toFixed(1)} 秒`;
+    }
+  }, 100);
+}
+
+// 時間切れ処理
+function handleTimeout() {
+  if (!isListening) return;
+  isListening = false;
+  stopTimers();
+
+  const targetFullName = midiToFullName(targetMidi);
+  statusText.textContent = `⏰ 時間切れ... 正解は ${targetFullName}`;
+  statusText.style.color = "#ff3b30";
+  playSound(false);
+
+  historyList.push({
+    num: currentQuestion,
+    question: currentDisplayStr,
+    expected: targetFullName,
+    actual: "時間切れ",
+    isCorrect: false
+  });
+
+  setTimeout(nextQuestion, 1500);
 }
 
 function nextQuestion() {
@@ -135,23 +253,23 @@ function nextQuestion() {
   isListening = false;
   stableCount = 0;
   lastDetectedMidi = -1;
-  if (listenTimer) clearTimeout(listenTimer);
+  stopTimers();
 
   const s = strings[Math.floor(Math.random() * strings.length)];
   const fret = Math.floor(Math.random() * 13);
   targetMidi = s.openMidi + fret;
 
   const noteIndex = targetMidi % 12;
-  const displayStr = `${s.name} ${noteNames[noteIndex]}`;
+  currentDisplayStr = `${s.name} ${noteNames[noteIndex]}`;
   const speechStr = `${s.name}、${noteSpeechNames[noteIndex]}`;
 
   document.getElementById('progress').textContent = `第 ${currentQuestion} / ${totalQuestions} 問`;
-  document.getElementById('question-display').textContent = displayStr;
+  document.getElementById('question-display').textContent = currentDisplayStr;
+  timerDisplay.textContent = "残り 10.0 秒";
   statusText.textContent = "出題中...";
   statusText.style.color = "#666";
   detectedText.textContent = "検知音: --";
 
-  // 音声読み上げ（iOS対策：cancelしてから少し待って発話＋強制移行タイマー）
   window.speechSynthesis.cancel();
   const uttr = new SpeechSynthesisUtterance(speechStr);
   uttr.lang = "ja-JP";
@@ -165,8 +283,6 @@ function nextQuestion() {
   };
 
   window.speechSynthesis.speak(uttr);
-
-  // 万が一iOSでonendが発火しない場合でも1.8秒後に必ずマイク待機へ移行
   listenTimer = setTimeout(startListening, 1800);
 }
 
@@ -197,10 +313,27 @@ function playSound(isCorrect) {
 
 function finishQuiz() {
   isListening = false;
+  stopTimers();
   volumeBar.style.width = "0%";
   questionArea.style.display = 'none';
   resultArea.style.display = 'block';
   document.getElementById('score-text').textContent = `${totalQuestions} 問中 ${score} 問正解！`;
+
+  // 履歴テーブルの生成
+  const tbody = document.getElementById('history-body');
+  tbody.innerHTML = "";
+  historyList.forEach(item => {
+    const tr = document.createElement('tr');
+    const mark = item.isCorrect ? '<span class="ok">⭕ 正解</span>' : '<span class="ng">❌ 不正解</span>';
+    tr.innerHTML = `
+      <td>${item.num}</td>
+      <td>${item.question}</td>
+      <td>${item.expected}</td>
+      <td>${item.actual}</td>
+      <td>${mark}</td>
+    `;
+    tbody.appendChild(tr);
+  });
 }
 
 function detectPitchLoop() {
@@ -211,11 +344,11 @@ function detectPitchLoop() {
   const buffer = new Float32Array(bufferLength);
   analyser.getFloatTimeDomainData(buffer);
 
-  // 音量バーの表示更新（マイクが音を拾えているかの確認用）
+  // 音量計算とゲージ更新
   let rms = 0;
   for (let i = 0; i < bufferLength; i++) rms += buffer[i] * buffer[i];
   rms = Math.sqrt(rms / bufferLength);
-  const barPercent = Math.min(100, Math.round(rms * 1500));
+  const barPercent = Math.min(100, Math.round(rms * 1000));
   volumeBar.style.width = barPercent + "%";
 
   if (!isListening) return;
@@ -223,24 +356,38 @@ function detectPitchLoop() {
   const freq = autoCorrelate(buffer, audioCtx.sampleRate, rms);
   if (freq !== -1) {
     const midi = Math.round(12 * (Math.log(freq / 440) / Math.log(2)) + 69);
-    const noteName = noteNames[midi % 12] + (Math.floor(midi / 12) - 1);
-    detectedText.textContent = `検知音: ${noteName} (${Math.round(freq)}Hz)`;
+    const detectedFullName = midiToFullName(midi);
+    detectedText.textContent = `検知音: ${detectedFullName} (${Math.round(freq)}Hz)`;
 
     if (midi === lastDetectedMidi) {
       stableCount++;
       if (stableCount > 8) {
         isListening = false;
-        if (midi === targetMidi) {
+        stopTimers();
+
+        const targetFullName = midiToFullName(targetMidi);
+        // 同じ高さの音（同じMIDI番号）であれば別の弦でも正解
+        const isCorrect = (midi === targetMidi);
+
+        if (isCorrect) {
           score++;
-          statusText.textContent = "⭕ 正解！（ピンポン）";
+          statusText.textContent = `⭕ 正解！（${detectedFullName}）`;
           statusText.style.color = "#34c759";
           playSound(true);
         } else {
-          const targetName = noteNames[targetMidi % 12] + (Math.floor(targetMidi / 12) - 1);
-          statusText.textContent = `❌ 不正解... 正解は ${targetName}`;
+          statusText.textContent = `❌ 不正解（入力: ${detectedFullName} / 正解: ${targetFullName}）`;
           statusText.style.color = "#ff3b30";
           playSound(false);
         }
+
+        historyList.push({
+          num: currentQuestion,
+          question: currentDisplayStr,
+          expected: targetFullName,
+          actual: detectedFullName,
+          isCorrect: isCorrect
+        });
+
         setTimeout(nextQuestion, 1500);
       }
     } else {
@@ -250,9 +397,9 @@ function detectPitchLoop() {
   }
 }
 
+// 自己相関アルゴリズム（雑音による誤検知を抑える明瞭度チェック付き）
 function autoCorrelate(buf, sampleRate, rms) {
-  // 生音用に感度を少し高めに設定（0.008）
-  if (rms < 0.008) return -1;
+  if (rms < rmsThreshold) return -1;
 
   let SIZE = buf.length;
   let r1 = 0, r2 = SIZE - 1, thres = 0.2;
@@ -261,6 +408,7 @@ function autoCorrelate(buf, sampleRate, rms) {
 
   buf = buf.slice(r1, r2);
   SIZE = buf.length;
+  if (SIZE < 10) return -1;
 
   let c = new Array(SIZE).fill(0);
   for (let i = 0; i < SIZE; i++) {
@@ -275,8 +423,15 @@ function autoCorrelate(buf, sampleRate, rms) {
   for (let i = d; i < SIZE; i++) {
     if (c[i] > maxval) { maxval = c[i]; maxpos = i; }
   }
-  let T0 = maxpos;
-  return sampleRate / T0;
+
+  // 音の周期性（楽器らしい明確な音程か）をチェックし、環境ノイズを弾く
+  if (c[0] === 0 || (maxval / c[0]) < 0.85) return -1;
+
+  const freq = sampleRate / maxpos;
+  // ギターの音域外（約70Hz未満〜1400Hz超）のノイズを除外
+  if (freq < 70 || freq > 1400) return -1;
+
+  return freq;
 }
 </script>
 </body>
