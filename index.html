@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>ギター指板テスト（倍音補正強化版）</title>
+<title>ギター指板テスト（ライン入力最適化版）</title>
 <style>
   body { font-family: sans-serif; text-align: center; padding: 15px; background: #f4f4f9; color: #333; }
   .card { background: white; padding: 20px; border-radius: 12px; box-shadow: 0 4px 10px rgba(0,0,0,0.1); max-width: 480px; margin: 0 auto; }
@@ -48,9 +48,9 @@
       <input type="range" id="time-limit-slider" min="3" max="20" step="1" value="10">
     </div>
 
-    <button id="start-btn">スタート（マイク許可）</button>
+    <button id="start-btn">スタート（入力許可）</button>
     <p style="font-size: 0.8rem; color: #666; margin-top: 15px; line-height: 1.5;">
-      ※iPhone/iPad側面の消音モードを解除し音量を上げてください。<br>
+      ※GO:MIXER接続時はヘッドホン端子から出題音声が流れます。<br>
       ※同じ高さの音（例: 5弦Bと6弦7FのB）はどちらも正解になります。
     </p>
   </div>
@@ -66,26 +66,26 @@
     
     <div class="meter-wrap">
       <div class="meter-bar" id="volume-bar"></div>
-      <div class="threshold-line" id="threshold-marker" style="left: 20%;"></div>
+      <div class="threshold-line" id="threshold-marker" style="left: 16%;"></div>
     </div>
     <div class="detected" id="detected-note">検知音: --</div>
 
     <div class="slider-box">
       <div style="display:flex; justify-content:space-between; font-weight:bold;">
-        <span>マイク入力ブースト（音の増幅）</span>
-        <span id="gain-val-text" style="color:#007aff;">8.0 倍</span>
+        <span>入力ブースト（音の増幅）</span>
+        <span id="gain-val-text" style="color:#007aff;">2.0 倍</span>
       </div>
-      <input type="range" id="gain-slider" min="1.0" max="15.0" step="0.5" value="8.0">
-      <div style="color:#777; font-size:0.75rem; margin-top:2px;">※エレキ生音でゲージが動かない場合は右へ</div>
+      <input type="range" id="gain-slider" min="0.5" max="15.0" step="0.5" value="2.0">
+      <div style="color:#777; font-size:0.75rem; margin-top:2px;">※ライン入力は 1.0〜2.5倍、生音マイクは 6.0〜10.0倍 が目安</div>
     </div>
 
     <div class="slider-box">
       <div style="display:flex; justify-content:space-between; font-weight:bold;">
         <span>反応ライン（赤線を超えると判定）</span>
-        <span id="thresh-val-text">0.010</span>
+        <span id="thresh-val-text">0.008</span>
       </div>
-      <input type="range" id="thresh-slider" min="0.001" max="0.050" step="0.001" value="0.010">
-      <div style="color:#777; font-size:0.75rem; margin-top:2px;">※環境音で誤反応する場合は右へ、反応しない場合は左へ</div>
+      <input type="range" id="thresh-slider" min="0.001" max="0.050" step="0.001" value="0.008">
+      <div style="color:#777; font-size:0.75rem; margin-top:2px;">※誤反応する場合は右へ、反応しない場合は左へ</div>
     </div>
   </div>
 
@@ -137,8 +137,8 @@ let historyList = [];
 let audioCtx, analyser, micStream, gainNode;
 let stableCount = 0;
 let lastDetectedMidi = -1;
-let rmsThreshold = 0.010;
-let micBoost = 8.0;
+let rmsThreshold = 0.008;
+let micBoost = 2.0;
 
 const setupArea = document.getElementById('setup-area');
 const questionArea = document.getElementById('question-area');
@@ -227,7 +227,7 @@ document.getElementById('start-btn').addEventListener('click', async () => {
         audio: {
           echoCancellation: false,
           noiseSuppression: false,
-          autoGainControl: true
+          autoGainControl: false
         }
       });
       const source = audioCtx.createMediaStreamSource(micStream);
@@ -250,7 +250,7 @@ document.getElementById('start-btn').addEventListener('click', async () => {
     presentQuestion(firstQ);
     detectPitchLoop();
   } catch (err) {
-    alert("マイク入力の起動に失敗しました。\nエラー: " + err);
+    alert("オーディオ入力の起動に失敗しました。\nエラー: " + err);
   }
 });
 
@@ -419,7 +419,8 @@ function detectPitchLoop() {
 
     if (midi === lastDetectedMidi) {
       stableCount++;
-      if (stableCount > 8) {
+      // 3フレーム（約0.05秒）同じ音が続けば即座に確定
+      if (stableCount >= 3) {
         isListening = false;
         stopTimers();
 
@@ -449,12 +450,11 @@ function detectPitchLoop() {
       }
     } else {
       lastDetectedMidi = midi;
-      stableCount = 0;
+      stableCount = 1;
     }
   }
 }
 
-// 基音（オクターブ下）優先探索付きの自己相関アルゴリズム
 function autoCorrelate(buf, sampleRate, rms) {
   if (rms < rmsThreshold) return -1;
 
@@ -481,10 +481,9 @@ function autoCorrelate(buf, sampleRate, rms) {
     if (c[i] > maxval) { maxval = c[i]; maxpos = i; }
   }
 
-  if (c[0] === 0 || (maxval / c[0]) < 0.45) return -1;
+  // ライン入力の減衰音でも途切れないよう明瞭度基準を0.35に緩和
+  if (c[0] === 0 || (maxval / c[0]) < 0.35) return -1;
 
-  // 【倍音対策】検出されたピーク位置(maxpos)の2倍・3倍・4倍の周期（＝1オクターブ〜2オクターブ下）に
-  // 一定以上の相関ピークがある場合、倍音ではなく低い「基音」を優先して採用する
   let bestPos = maxpos;
   for (let mult of [4, 3, 2]) {
     let subPos = maxpos * mult;
@@ -497,7 +496,6 @@ function autoCorrelate(buf, sampleRate, rms) {
           localPos = k;
         }
       }
-      // 元のピークの65%以上の強さで基音周期が存在すればそちらを採用
       if (localMax > maxval * 0.65) {
         bestPos = localPos;
         break;
@@ -506,7 +504,7 @@ function autoCorrelate(buf, sampleRate, rms) {
   }
 
   const freq = sampleRate / bestPos;
-  if (freq < 70 || freq > 1200) return -1;
+  if (freq < 65 || freq > 1200) return -1;
 
   return freq;
 }
